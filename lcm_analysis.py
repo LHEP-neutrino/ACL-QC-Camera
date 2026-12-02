@@ -3,6 +3,11 @@
 Run: python lcm_analysis.py [image.JPG]
 Requires image_processing.py and configure_camera.py from the ACL tools.
 """
+from tools.session_management import (
+    run_continuous_session,
+    refresh_measurement_register,
+)
+
 import argparse
 import json
 from pathlib import Path
@@ -490,38 +495,8 @@ def save_report(
 
     plt.close(fig)
 
-def main():
-
-    parser = argparse.ArgumentParser(description=__doc__)
-
-    parser.add_argument('image', nargs='?')
-
-    parser.add_argument(
-        '--threshold',
-        type=float,
-        default=5.,
-    )
-
-    parser.add_argument(
-        '--exploratory',
-        action='store_true',
-        help='Analyse an image without registering sample serial numbers.',
-    )
-
-    args = parser.parse_args()
-
-    if not 0 <= args.threshold <= 100:
-        parser.error('Threshold must be between 0 and 100.')
-
-    # --------------------------------------------------------
-    # Select photograph
-    # --------------------------------------------------------
-
-    path = args.image or select_image()
-
-    if not path:
-        print('No image selected.')
-        return
+def process_input(path, args, session_state):
+    """Process an individual LCM photograph."""
 
     path = Path(path).expanduser().resolve()
     rgb = load_image(path)
@@ -549,8 +524,8 @@ def main():
         sample_details = ask_sample_details(path, "LCM")
 
         if sample_details is None:
-            print('Measurement cancelled.')
-            return
+            print("Measurement cancelled.")
+            return "cancelled"
 
         module_serial = sample_details["serial_number"]
 
@@ -569,23 +544,27 @@ def main():
     regions = select_regions(rgb, loop_serials)
 
     if regions is None:
-        print('Region selection cancelled.')
-        return
+        print("Region selection cancelled.")
+        return "cancelled"
 
     # --------------------------------------------------------
     # Interactive threshold selection
     # --------------------------------------------------------
 
+    initial_threshold = session_state["threshold"]
+
+    print(f"Initial Lightness threshold: {initial_threshold:g}")
+
     threshold = explore_threshold(
         rgb,
         regions,
-        args.threshold,
+        initial_threshold,
         loop_serials,
     )
 
     if threshold is None:
-        print('Threshold selection cancelled.')
-        return
+        print("Threshold selection cancelled.")
+        return "cancelled"
 
     # --------------------------------------------------------
     # Calculate full-resolution statistics
@@ -726,7 +705,142 @@ def main():
             f'retained={row["retained_percent"]:.1f}%'
         )
 
-    print(f'\nResults saved to: {output}')
+    print(f"\nResults saved to: {output}")
 
-if __name__=='__main__':
+    # --------------------------------------------------------
+    # Remember the threshold for the next measurement
+    # --------------------------------------------------------
+
+    session_state["threshold"] = float(threshold)
+
+    # --------------------------------------------------------
+    # Automatically update the measurement register
+    # --------------------------------------------------------
+
+    if metadata is not None:
+
+        refresh_measurement_register()
+
+    return "success"
+
+
+def main():
+
+    parser = argparse.ArgumentParser(description=__doc__)
+
+    parser.add_argument(
+        "image",
+        nargs="?",
+        help="Path to an LCM photograph.",
+    )
+
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        default=5.,
+        help="Initial Lightness threshold (0-100).",
+    )
+
+    parser.add_argument(
+        "--exploratory",
+        action="store_true",
+        help="Analyse an image without registering sample serial numbers.",
+    )
+
+    parser.add_argument(
+        "--continuous",
+        action="store_true",
+        help="Process successive LCM photographs in one session.",
+    )
+
+    args = parser.parse_args()
+
+    # --------------------------------------------------------
+    # Validate command-line arguments
+    # --------------------------------------------------------
+
+    if not 0 <= args.threshold <= 100:
+
+        parser.error(
+            "Threshold must be between 0 and 100."
+        )
+
+    if args.continuous and args.image is not None:
+
+        parser.error(
+            "Continuous mode uses interactive image selection. "
+            "Do not provide an image path."
+        )
+
+    # --------------------------------------------------------
+    # Initialize session settings
+    # --------------------------------------------------------
+
+    session_state = {
+        "threshold": args.threshold,
+    }
+
+    # --------------------------------------------------------
+    # Continuous measurement mode
+    # --------------------------------------------------------
+
+    if args.continuous:
+
+        if args.exploratory:
+
+            print("Starting exploratory LCM session.")
+
+        else:
+
+            print("Starting registered LCM session.")
+
+        def process_measurement(image_path):
+
+            return process_input(
+                image_path,
+                args,
+                session_state,
+            )
+
+        summary = run_continuous_session(
+            select_image=select_image,
+            process_measurement=process_measurement,
+        )
+
+        if summary["failed"]:
+            raise SystemExit(1)
+
+        return
+
+    # --------------------------------------------------------
+    # Normal single-measurement mode
+    # --------------------------------------------------------
+
+    path = args.image or select_image()
+
+    if not path:
+
+        print("No image selected.")
+        return
+
+    try:
+
+        status = process_input(
+            path,
+            args,
+            session_state,
+        )
+
+    except Exception as error:
+
+        print(f"\nMeasurement failed: {error}")
+
+        raise SystemExit(1)
+
+    if status == "failed":
+
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
     main()
