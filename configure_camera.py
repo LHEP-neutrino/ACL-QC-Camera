@@ -24,20 +24,29 @@ from tools.image_processing import load_image, crop_image
 CONFIG_PATH = Path(__file__).resolve().parent / "settings" / "camera_config.local.json"
 
 
-def select_image():
+def select_image(initial_dir=None):
     """Open a file selection dialog."""
 
     root = Tk()
     root.withdraw()
 
     try:
-        image_path = filedialog.askopenfilename(
-            title="Select a reference photograph",
-            filetypes=[
+
+        options = {
+            "title": "Select a photograph",
+            "filetypes": [
                 ("Images", "*.jpg *.jpeg *.JPG *.JPEG *.png *.PNG"),
                 ("All files", "*"),
             ],
+        }
+
+        if initial_dir is not None:
+            options["initialdir"] = str(initial_dir)
+
+        image_path = filedialog.askopenfilename(
+            **options
         )
+
     finally:
         root.destroy()
 

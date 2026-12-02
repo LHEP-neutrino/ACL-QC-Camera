@@ -11,6 +11,11 @@ Usage:
     python analyse_acl.py path/to/folder --no-show
 """
 
+from tools.session_management import (
+    run_continuous_session,
+    refresh_measurement_register,
+)
+
 import argparse
 import json
 from datetime import datetime
@@ -390,6 +395,208 @@ def print_results(result):
 # 7. Single-image and batch processing
 # ============================================================
 
+def process_input(
+    input_path,
+    args,
+    config,
+    calibration,
+):
+    """Process an individual photograph or a folder of photographs."""
+
+    input_path = Path(input_path).expanduser().resolve()
+
+    # --------------------------------------------------------
+    # Determine which images to process
+    # --------------------------------------------------------
+
+    if input_path.is_file():
+
+        images = [input_path]
+
+    elif input_path.is_dir():
+
+        images = sorted(
+            path for path in input_path.iterdir()
+            if path.is_file()
+            and path.suffix.lower() in IMAGE_EXTENSIONS
+        )
+
+    else:
+
+        raise ValueError(f"Input not found: {input_path}")
+
+    if not images:
+        raise ValueError("No supported images found.")
+
+    # --------------------------------------------------------
+    # Sample identification and output directory
+    # --------------------------------------------------------
+
+    metadata = None
+
+    if args.exploratory:
+
+        output_dir = create_exploratory_directory("ACL")
+
+        print("Exploratory mode: no sample registration.")
+
+    elif input_path.is_file():
+
+        sample_details = ask_sample_details(
+            input_path,
+            "ACL",
+        )
+
+        if sample_details is None:
+
+            print("Measurement cancelled.")
+
+            return "cancelled"
+
+        metadata = create_measurement_metadata(
+            image_path=input_path,
+            detector_type="ACL",
+            serial_number=sample_details["serial_number"],
+            notes=sample_details["notes"],
+        )
+
+        output_dir = create_measurement_directory(metadata)
+
+        save_measurement_metadata(metadata, output_dir)
+
+    else:
+
+        # Preserve existing batch-processing behaviour
+        timestamp = datetime.now().strftime(
+            "%Y-%m-%d_%H-%M-%S_%f"
+        )
+
+        output_dir = RESULTS_DIR / timestamp
+
+        output_dir.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+
+    print(f"Found {len(images)} image(s).")
+
+    # --------------------------------------------------------
+    # Process images
+    # --------------------------------------------------------
+
+    all_results = []
+    failures = []
+
+    for image_path in images:
+
+        try:
+
+            rgb, L, result = analyse_image(
+                image_path,
+                config,
+                calibration,
+            )
+
+            # Attach registered measurement metadata
+            if metadata is not None:
+
+                result = {
+                    **metadata,
+                    **result,
+                }
+
+            if args.exploratory:
+
+                result["measurement_mode"] = "exploratory"
+
+            print_results(result)
+
+            create_report(
+                rgb,
+                L,
+                result,
+                output_dir / f"{image_path.name}_QC.png",
+                show=not args.no_show and len(images) == 1,
+                grid=args.grid,
+            )
+
+            all_results.append(result)
+
+        except Exception as error:
+
+            print(
+                f"Error processing "
+                f"{image_path.name}: {error}"
+            )
+
+            failures.append({
+                "image": image_path.name,
+                "error": str(error),
+            })
+
+    # --------------------------------------------------------
+    # Save numerical results
+    # --------------------------------------------------------
+
+    if all_results:
+
+        df = pd.DataFrame(all_results)
+
+        df.to_csv(
+            output_dir / "acl_results.csv",
+            index=False,
+        )
+
+    if failures:
+
+        pd.DataFrame(failures).to_csv(
+            output_dir / "failed_images.csv",
+            index=False,
+        )
+
+    # --------------------------------------------------------
+    # Save configurations used for traceability
+    # --------------------------------------------------------
+
+    for name, data in [
+        ("camera_config.json", config),
+        ("acl_calibration.json", calibration),
+    ]:
+
+        with (output_dir / name).open("w") as file:
+
+            json.dump(
+                data,
+                file,
+                indent=4,
+            )
+
+    # --------------------------------------------------------
+    # Print measurement summary
+    # --------------------------------------------------------
+
+    print(
+        f"\nSuccessfully processed "
+        f"{len(all_results)} of {len(images)} images."
+    )
+
+    print(f"Results saved to:\n{output_dir}")
+
+    if failures:
+
+        return "failed"
+
+    # --------------------------------------------------------
+    # Automatically update the measurement register
+    # --------------------------------------------------------
+
+    if metadata is not None:
+
+        refresh_measurement_register()
+
+    return "success"
+
+
 def main():
 
     parser = argparse.ArgumentParser(
@@ -413,16 +620,38 @@ def main():
         action="store_true",
         help="Display a 10 x 16 pixelated Lightness map.",
     )
+
     parser.add_argument(
         "--exploratory",
         action="store_true",
         help="Analyse images without registering sample serial numbers.",
     )
 
+    parser.add_argument(
+        "--continuous",
+        action="store_true",
+        help="Process successive photographs in one session.",
+    )
+
     args = parser.parse_args()
 
-    # Check that the camera has been configured
+    # --------------------------------------------------------
+    # Validate command-line arguments
+    # --------------------------------------------------------
+
+    if args.continuous and args.input is not None:
+
+        parser.error(
+            "Continuous mode uses interactive image selection. "
+            "Do not provide an input path."
+        )
+
+    # --------------------------------------------------------
+    # Load camera configuration and calibration
+    # --------------------------------------------------------
+
     if not CAMERA_CONFIG.exists():
+
         parser.error(
             "Camera configuration not found. "
             "Run configure_camera.py first."
@@ -431,154 +660,66 @@ def main():
     config = load_configuration(CAMERA_CONFIG)
     calibration = load_configuration(CALIBRATION_FILE)
 
-    # Select an image if no input path was provided
-    input_path = args.input or select_image()
-
-    if not input_path:
-        print("No image selected.")
-        return
-
-    input_path = Path(input_path).expanduser()
-
-    # Determine whether to process one image or a folder
-    if input_path.is_file():
-
-        images = [input_path]
-
-    elif input_path.is_dir():
-
-        images = sorted(
-            path for path in input_path.iterdir()
-            if path.is_file()
-            and path.suffix.lower() in IMAGE_EXTENSIONS
-        )
-
-    else:
-        parser.error(f"Input not found: {input_path}")
-
-    if not images:
-        parser.error("No supported images found.")
-
     # --------------------------------------------------------
-    # Sample identification and output directory
+    # Continuous measurement mode
     # --------------------------------------------------------
 
-    metadata = None
+    if args.continuous:
 
-    if args.exploratory:
+        if args.exploratory:
 
-        output_dir = create_exploratory_directory("ACL")
+            print("Starting exploratory ACL session.")
 
-        print("Exploratory mode: no sample registration.")
+        else:
 
-    elif input_path.is_file():
+            print("Starting registered ACL session.")
 
-        sample_details = ask_sample_details(
-            input_path,
-            "ACL",
-        )
+        def process_measurement(image_path):
 
-        if sample_details is None:
-            print("Measurement cancelled.")
-            return
-
-        metadata = create_measurement_metadata(
-            image_path=input_path,
-            detector_type="ACL",
-            serial_number=sample_details["serial_number"],
-            notes=sample_details["notes"],
-        )
-
-        output_dir = create_measurement_directory(metadata)
-
-        save_measurement_metadata(metadata, output_dir)
-
-    else:
-
-        # Preserve existing batch-processing behaviour
-        timestamp = datetime.now().strftime(
-            "%Y-%m-%d_%H-%M-%S_%f"
-        )
-
-        output_dir = RESULTS_DIR / timestamp
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-    print(f"Found {len(images)} image(s).")
-
-    # Process each image
-    all_results = []
-    failures = []
-    for image_path in images:
-
-        try:
-
-            rgb, L, result = analyse_image(
+            return process_input(
                 image_path,
+                args,
                 config,
                 calibration,
             )
 
-            # Attach measurement metadata to the numerical results
-            if metadata is not None:
-                result = {**metadata, **result}
-
-            if args.exploratory:
-                result["measurement_mode"] = "exploratory"
-
-            print_results(result)
-
-            create_report(
-                rgb,
-                L,
-                result,
-                output_dir / f"{image_path.name}_QC.png",
-                show=not args.no_show and len(images) == 1,
-                grid=args.grid,
-            )
-
-            all_results.append(result)
-
-        except Exception as error:
-
-            print(f"Error processing {image_path.name}: {error}")
-
-            failures.append({
-                "image": image_path.name,
-                "error": str(error),
-            })
-
-    # Save the numerical results
-    if all_results:
-
-        df = pd.DataFrame(all_results)
-
-        df.to_csv(
-            output_dir / "acl_results.csv",
-            index=False,
+        summary = run_continuous_session(
+            select_image=select_image,
+            process_measurement=process_measurement,
         )
 
-    if failures:
-        pd.DataFrame(failures).to_csv(
-            output_dir / "failed_images.csv",
-            index=False,
+        if summary["failed"]:
+            raise SystemExit(1)
+
+        return
+
+    # --------------------------------------------------------
+    # Normal single or batch measurement mode
+    # --------------------------------------------------------
+
+    input_path = args.input or select_image()
+
+    if not input_path:
+
+        print("No image selected.")
+
+        return
+
+    try:
+
+        status = process_input(
+            input_path,
+            args,
+            config,
+            calibration,
         )
 
-    # Save the configurations used for traceability
-    for name, data in [
-        ("camera_config.json", config),
-        ("acl_calibration.json", calibration),
-    ]:
-        with (output_dir / name).open("w") as file:
-            json.dump(data, file, indent=4)
+    except ValueError as error:
 
-    print(
-        f"\nSuccessfully processed "
-        f"{len(all_results)} of {len(images)} images."
-    )
+        parser.error(str(error))
 
-    print(f"Results saved to:\n{output_dir}")
+    if status == "failed":
 
-    if failures:
         raise SystemExit(1)
 
 
