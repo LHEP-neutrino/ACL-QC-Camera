@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 
-from image_processing import (
+from tools.image_processing import(
     load_image,
     crop_image,
     lightness,
@@ -36,9 +36,10 @@ from configure_camera import select_image
 # ============================================================
 
 PROJECT_DIR = Path(__file__).resolve().parent
+SETTINGS_DIR = PROJECT_DIR / "settings"
 
-CAMERA_CONFIG = PROJECT_DIR / "camera_config.local.json"
-CALIBRATION_FILE = PROJECT_DIR / "acl_calibration.json"
+CAMERA_CONFIG = SETTINGS_DIR / "camera_config.local.json"
+CALIBRATION_FILE = SETTINGS_DIR / "acl_calibration.json"
 RESULTS_DIR = PROJECT_DIR / "results"
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}

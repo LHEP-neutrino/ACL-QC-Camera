@@ -1,4 +1,4 @@
-from image_processing import (
+from tools.image_processing import (
     load_image,
     crop_image,
     lightness,

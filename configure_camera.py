@@ -17,10 +17,10 @@ from tkinter import Tk, filedialog
 import matplotlib.pyplot as plt
 from matplotlib.widgets import RectangleSelector
 
-from image_processing import load_image, crop_image
+from tools.image_processing import load_image, crop_image
 
 
-CONFIG_PATH = Path(__file__).parent / "camera_config.local.json"
+CONFIG_PATH = Path(__file__).resolve().parent / "settings" / "camera_config.local.json"
 
 
 def select_image():

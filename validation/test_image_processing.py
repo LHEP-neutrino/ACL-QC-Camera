@@ -7,7 +7,7 @@ Run with:
 
 import numpy as np
 
-from image_processing import (
+from tools.image_processing import (
     lightness,
     crop_image,
     calculate_statistics,

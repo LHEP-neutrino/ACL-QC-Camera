@@ -14,7 +14,7 @@ from matplotlib.widgets import RectangleSelector, Slider, Button
 import numpy as np
 import pandas as pd
 
-from image_processing import load_image, crop_image, lightness, calculate_statistics
+from tools.image_processing import load_image, crop_image, lightness, calculate_statistics
 from configure_camera import select_image
 
 PROJECT = Path(__file__).resolve().parent
