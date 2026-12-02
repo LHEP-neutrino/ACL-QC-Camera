@@ -54,6 +54,53 @@ def validate_serial_number(serial_number, detector_type="ACL"):
     return module_serial_number(serial_number.split("-")[1:])
 
 
+def find_previous_measurements(
+    detector_type,
+    serial_numbers,
+    results_dir=RESULTS_DIR,
+):
+    """Find completed measurements involving the specified samples."""
+
+    detector_type = validate_detector_type(detector_type)
+
+    # Reuse the register's existing validation logic.
+    # Import locally to keep the dependency inside this function.
+    from measurement_register import collect_measurements
+
+    register, _ = collect_measurements(
+        detector_type,
+        results_dir=results_dir,
+    )
+
+    previous = {
+        serial: []
+        for serial in serial_numbers
+    }
+
+    if register.empty:
+        return previous
+
+    for serial in serial_numbers:
+
+        matches = register[
+            register["serial_number"] == serial
+        ]
+
+        for _, row in matches.iterrows():
+
+            previous[serial].append({
+                "measurement_id": row["measurement_id"],
+                "analysis_timestamp": row["analysis_timestamp"],
+                "module_serial_number": (
+                    row["module_serial_number"]
+                    if detector_type == "LCM"
+                    else None
+                ),
+            })
+
+    return previous
+
+
 def ask_sample_details(image_path, detector_type):
     """Return sample details, or None if the operator cancels."""
     detector_type = validate_detector_type(detector_type)
@@ -101,17 +148,138 @@ def ask_sample_details(image_path, detector_type):
 
     def confirm():
         nonlocal result
+
+        # ----------------------------------------------------
+        # Validate sample identification
+        # ----------------------------------------------------
+
         try:
+
             if detector_type == "ACL":
-                details = {"serial_number": validate_serial_number(entries[0].get(), "ACL")}
+
+                serial = validate_serial_number(
+                    entries[0].get(),
+                    "ACL",
+                )
+
+                details = {
+                    "serial_number": serial,
+                }
+
+                serials_to_check = [serial]
+
             else:
-                loops = validate_loop_numbers([e.get() for e in entries])
-                details = {"serial_number": module_serial_number(loops),
-                           "loop_serial_numbers": {f"loop_{i}": loop for i, loop in enumerate(loops, 1)}}
+
+                loops = validate_loop_numbers(
+                    [e.get() for e in entries]
+                )
+
+                details = {
+                    "serial_number": module_serial_number(loops),
+                    "loop_serial_numbers": {
+                        f"loop_{i}": loop
+                        for i, loop in enumerate(loops, 1)
+                    },
+                }
+
+                serials_to_check = loops
+
         except ValueError as error:
-            messagebox.showerror("Invalid serial number", str(error), parent=root)
+
+            messagebox.showerror(
+                "Invalid serial number",
+                str(error),
+                parent=root,
+            )
+
             return
-        details["notes"] = notes_entry.get("1.0", "end").strip()
+
+        # ----------------------------------------------------
+        # Check for previous measurements
+        # ----------------------------------------------------
+
+        try:
+
+            previous = find_previous_measurements(
+                detector_type,
+                serials_to_check,
+            )
+
+        except Exception as error:
+
+            proceed = messagebox.askyesno(
+                "Measurement history unavailable",
+                "Could not check previous measurements.\n\n"
+                f"{error}\n\n"
+                "Continue anyway?",
+                icon="warning",
+                parent=root,
+            )
+
+            if not proceed:
+                return
+
+            previous = {}
+
+        warning_lines = []
+
+        for serial, measurements in previous.items():
+
+            if not measurements:
+                continue
+
+            n = len(measurements)
+
+            warning_lines.append(
+                f"{serial}: {n} previous "
+                f"{'measurement' if n == 1 else 'measurements'}"
+            )
+
+            if detector_type == "LCM":
+
+                modules = sorted({
+                    measurement["module_serial_number"]
+                    for measurement in measurements
+                })
+
+                warning_lines.append(
+                    "  Previous module(s): "
+                    + ", ".join(modules)
+                )
+
+        # ----------------------------------------------------
+        # Display non-blocking warning
+        # ----------------------------------------------------
+
+        if warning_lines:
+
+            warning_message = (
+                "The following samples have already been measured:\n\n"
+                + "\n".join(warning_lines)
+                + "\n\n"
+                "Repeated measurements are allowed.\n\n"
+                "Do you want to continue?"
+            )
+
+            proceed = messagebox.askyesno(
+                "Previously measured sample",
+                warning_message,
+                icon="warning",
+                parent=root,
+            )
+
+            if not proceed:
+                return
+
+        # ----------------------------------------------------
+        # Confirm measurement
+        # ----------------------------------------------------
+
+        details["notes"] = notes_entry.get(
+            "1.0",
+            "end",
+        ).strip()
+
         result = details
         root.destroy()
 
