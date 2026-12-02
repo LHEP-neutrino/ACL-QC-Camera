@@ -30,6 +30,12 @@ from tools.image_processing import(
 
 from configure_camera import select_image
 
+from tools.measurement_tracking import (
+    ask_sample_details,
+    create_measurement_metadata,
+    create_measurement_directory,
+    save_measurement_metadata,
+)
 
 # ============================================================
 # 1. File paths and settings
@@ -303,8 +309,21 @@ def create_report(
         linespacing=1.5,
     )
 
+        # Include the sample serial number when available
+    serial_number = result.get("serial_number")
+
+    if serial_number:
+        report_title = (
+            f"ACL coating QC - {serial_number}\n"
+            f"{result['image']}"
+        )
+    else:
+        report_title = (
+            f"ACL coating QC - {result['image']}"
+        )
+
     fig.suptitle(
-        f"ACL coating QC - {result['image']}",
+        report_title,
         fontsize=16,
         fontweight="bold",
     )
@@ -431,13 +450,44 @@ def main():
     if not images:
         parser.error("No supported images found.")
 
-    # Create a separate results folder for each analysis run
-    timestamp = datetime.now().strftime(
-        "%Y-%m-%d_%H-%M-%S_%f"
-    )
+    # --------------------------------------------------------
+    # Sample identification and output directory
+    # --------------------------------------------------------
 
-    output_dir = RESULTS_DIR / timestamp
-    output_dir.mkdir(parents=True, exist_ok=True)
+    metadata = None
+
+    if input_path.is_file():
+
+        # Manual identification for single-image measurements
+        sample_details = ask_sample_details(
+            input_path,
+            "ACL",
+        )
+
+        if sample_details is None:
+            print("Measurement cancelled.")
+            return
+
+        metadata = create_measurement_metadata(
+            image_path=input_path,
+            detector_type="ACL",
+            serial_number=sample_details["serial_number"],
+            notes=sample_details["notes"],
+        )
+
+        output_dir = create_measurement_directory(metadata)
+
+        save_measurement_metadata(metadata, output_dir)
+
+    else:
+
+        # Preserve existing batch-processing behaviour
+        timestamp = datetime.now().strftime(
+            "%Y-%m-%d_%H-%M-%S_%f"
+        )
+
+        output_dir = RESULTS_DIR / timestamp
+        output_dir.mkdir(parents=True, exist_ok=True)
 
     all_results = []
     failures = []
@@ -454,6 +504,10 @@ def main():
                 config,
                 calibration,
             )
+
+            # Attach measurement metadata to the numerical results
+            if metadata is not None:
+                result = {**metadata, **result}
 
             print_results(result)
 
