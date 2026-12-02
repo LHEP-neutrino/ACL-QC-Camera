@@ -157,61 +157,337 @@ def explore_threshold(rgb, regions, initial, loop_serials):
     return float(slider.val) if state['saved'] else None
 
 
-def save_report(rgb, regions, threshold, rows, output,
-                loop_serials, module_serial):
-    fig, axes = plt.subplots(2, 3, figsize=(13,8), layout='constrained')
-    axes[0,0].imshow(rgb, extent=(0,rgb.shape[1],rgb.shape[0],0))
-    for i,(x0,y0,x1,y1) in enumerate(regions):
-        axes[0,0].add_patch(Rectangle((x0,y0),x1-x0,y1-y0,fill=False,edgecolor=COLORS[i],linewidth=2))
-        axes[0,0].text(x0,y0,f'Loop {i+1}',color=COLORS[i],bbox={'facecolor':'black','alpha':.6})
-    axes[0,0].text(
-        x0, y0, loop_serials[i],
-        color=COLORS[i],
-        bbox={'facecolor':'black', 'alpha':.6}
-    )
-    axes[0,1].imshow(lightness(rgb),cmap='inferno',vmin=0,vmax=100); axes[0,1].set_title('Lightness (0–100)'); axes[0,1].axis('off')
-    ax=axes[0,2]
-    for i, roi in enumerate(regions):
-        L = lightness(crop_image(rgb, roi))
-        counts, edges = np.histogram(L, bins=np.arange(101))
+def save_report(
+    rgb,
+    regions,
+    threshold,
+    rows,
+    output,
+    loop_serials,
+    module_serial,
+):
+    """Generate the standardized LCM QC report."""
 
-        ax.stairs(
+    # --------------------------------------------------------
+    # Figure layout and colours
+    # --------------------------------------------------------
+
+    fig = plt.figure(
+        figsize=(15, 10),
+        layout='constrained',
+    )
+
+    gs = fig.add_gridspec(
+        nrows=5,
+        ncols=3,
+        height_ratios=[4.0, 0.3, 1.6, 1.3, 1.3],
+    )
+
+    # Bright colours for overlays on dark photographs
+    overlay_colors = ('lime', 'gold', 'cyan')
+
+    # Corresponding darker colours for plots on white backgrounds
+    plot_colors = ('forestgreen', 'darkgoldenrod', 'darkcyan')
+
+    # --------------------------------------------------------
+    # Panel 1: Original photograph with selected regions
+    # --------------------------------------------------------
+
+    ax_rgb = fig.add_subplot(gs[0, 0])
+
+    height, width = rgb.shape[:2]
+
+    ax_rgb.imshow(
+        rgb,
+        extent=(0, width, height, 0),
+    )
+
+    for i, (x0, y0, x1, y1) in enumerate(regions):
+
+        ax_rgb.add_patch(
+            Rectangle(
+                (x0, y0),
+                x1 - x0,
+                y1 - y0,
+                fill=False,
+                edgecolor=overlay_colors[i],
+                linewidth=2,
+            )
+        )
+
+        ax_rgb.annotate(
+            loop_serials[i],
+            xy=(x0, y0),
+            xytext=(5, -5),
+            textcoords='offset points',
+            ha='left',
+            va='top',
+            color=overlay_colors[i],
+            fontsize=11,
+            bbox={
+                'facecolor': 'black',
+                'alpha': 0.7,
+                'edgecolor': 'none',
+            },
+        )
+
+    ax_rgb.set_title('Selected regions', fontsize=13)
+    ax_rgb.set_anchor('N')
+    ax_rgb.axis('off')
+
+    # --------------------------------------------------------
+    # Panel 2: Unfiltered Lightness map
+    # --------------------------------------------------------
+
+    ax_lightness = fig.add_subplot(gs[0, 1])
+
+    im = ax_lightness.imshow(
+        lightness(rgb),
+        extent=(0, width, height, 0),
+        cmap='inferno',
+        vmin=0,
+        vmax=100,
+        interpolation='nearest',
+    )
+
+    ax_lightness.set_title(
+        'Unfiltered Lightness map',
+        fontsize=13,
+    )
+
+    ax_lightness.set_anchor('N')
+    ax_lightness.axis('off')
+
+    # --------------------------------------------------------
+    # Panel 3: Normalized Lightness distributions
+    # --------------------------------------------------------
+
+    ax_hist = fig.add_subplot(gs[0, 2])
+
+    # Store crops and masks for the lower panels
+    crops = []
+    masks = []
+
+    for i, roi in enumerate(regions):
+
+        crop = crop_image(rgb, roi)
+        L = lightness(crop)
+        mask = L >= threshold
+
+        crops.append(crop)
+        masks.append(mask)
+
+        counts, edges = np.histogram(
+            L,
+            bins=np.arange(101),
+        )
+
+        ax_hist.stairs(
             counts / counts.sum(),
             edges,
-            label=loop_serials[i]
+            label=loop_serials[i],
+            color=plot_colors[i],
+            linewidth=1.5,
         )
 
-        # Display the threshold mask
-        axes[1, i].imshow(
-            L >= threshold,
+    ax_hist.axvline(
+        threshold,
+        color='black',
+        linestyle='--',
+        linewidth=1.5,
+        label=f'Threshold {threshold:g}',
+    )
+
+    ax_hist.set(
+        xlabel='HSL Lightness',
+        ylabel='Fraction per bin',
+        xlim=(0, 100),
+    )
+
+    ax_hist.set_title(
+    'Unfiltered Lightness distribution',
+    fontsize=13,
+    )
+
+    # Match the aspect ratio of the overview photographs
+    ax_hist.set_box_aspect(height / width)
+    ax_hist.set_anchor('N')
+
+    ax_hist.legend(fontsize=9)
+    ax_hist.grid(alpha=0.2)
+
+    # --------------------------------------------------------
+    # Panel 4: Numerical measurement summary
+    # --------------------------------------------------------
+
+    ax_table = fig.add_subplot(gs[2, :])
+    ax_table.axis('off')
+
+    table_data = []
+
+    for i, row in enumerate(rows):
+
+        if i < 3:
+            serial = loop_serials[i]
+        else:
+            serial = f'Module ({module_serial})'
+
+        filtered_mean = row['filtered_mean_L']
+
+        filtered_label = (
+            f'{filtered_mean:.2f}'
+            if filtered_mean is not None
+            else 'N/A'
+        )
+
+        table_data.append([
+            serial,
+            f'{row["raw_mean_L"]:.2f}',
+            filtered_label,
+            f'{row["retained_percent"]:.1f}%',
+        ])
+
+    column_labels = [
+        'Serial number',
+        'Raw mean L',
+        'Filtered mean L',
+        'Retained pixels',
+    ]
+
+    table = ax_table.table(
+        cellText=table_data,
+        colLabels=column_labels,
+        cellLoc='center',
+        colLoc='center',
+        colWidths=[0.34, 0.22, 0.22, 0.22],
+        bbox=[0.10, 0.02, 0.80, 0.85],
+    )
+
+    table.auto_set_font_size(False)
+    table.set_fontsize(11)
+
+    # Format table cells
+    for (r, c), cell in table.get_celld().items():
+
+        cell.set_edgecolor('#cccccc')
+        cell.set_linewidth(0.6)
+
+        # Header
+        if r == 0:
+
+            cell.set_facecolor('#e6e6e6')
+            cell.set_text_props(weight='bold')
+
+        # Individual loop measurements
+        elif r in (1, 2, 3):
+
+            cell.set_facecolor('white')
+
+            if c == 0:
+                cell.set_text_props(
+                    color=plot_colors[r - 1],
+                    weight='bold',
+                )
+
+        # Combined module measurement
+        elif r == 4:
+
+            cell.set_facecolor('#f0f0f0')
+            cell.set_text_props(weight='bold')
+
+    ax_table.set_title(
+        'Measurement summary',
+        fontsize=13,
+        fontweight='bold',
+        pad=4,
+    )
+
+    # --------------------------------------------------------
+    # Row 4: Binary threshold masks
+    # --------------------------------------------------------
+
+    for i, mask in enumerate(masks):
+
+        ax_mask = fig.add_subplot(gs[3, i])
+
+        ax_mask.imshow(
+            mask,
             cmap='gray',
             vmin=0,
-            vmax=1
+            vmax=1,
+            interpolation='nearest',
         )
-        axes[1, i].axis('off')
 
-        # Retrieve the statistics for this loop
-        row = rows[i]
-        mean = row['filtered_mean_L']
-        label = f'{mean:.2f}' if mean is not None else 'N/A'
-
-        # Display the serial number and statistics
-        axes[1, i].set_title(
-            f'{loop_serials[i]}: raw L={row["raw_mean_L"]:.2f}\n'
-            f'Filtered L={label}, '
-            f'retained={row["retained_percent"]:.1f}%'
+        ax_mask.set_title(
+            f'{loop_serials[i]} - Threshold mask\n'
+            f'Retained: {rows[i]["retained_percent"]:.1f}%',
+            fontsize=11,
+            color=plot_colors[i],
         )
-    ax.axvline(threshold,color='black',linestyle='--',label=f'Threshold {threshold:g}'); ax.set(xlabel='HSL Lightness',ylabel='Fraction per bin',xlim=(0,100)); ax.legend(fontsize=8)
-    mod=rows[-1]; mean=mod['filtered_mean_L']; label=f'{mean:.2f}' if mean is not None else 'N/A'
+
+        ax_mask.set_anchor('N')
+        ax_mask.axis('off')
+
+    # --------------------------------------------------------
+    # Row 5: Filtered Lightness maps
+    # --------------------------------------------------------
+
+    # Use the same colour scale as the unfiltered map.
+    # Rejected pixels are displayed in black.
+    filtered_cmap = plt.get_cmap('inferno').copy()
+    filtered_cmap.set_bad(color='black')
+
+    for i, (crop, mask) in enumerate(zip(crops, masks)):
+
+        # Calculate Lightness from the original RGB crop
+        L = lightness(crop)
+
+        # Mask rejected pixels without modifying retained values
+        filtered_L = np.ma.masked_where(~mask, L)
+
+        ax_filtered = fig.add_subplot(gs[4, i])
+
+        ax_filtered.imshow(
+            filtered_L,
+            cmap=filtered_cmap,
+            vmin=0,
+            vmax=100,
+            interpolation='nearest',
+        )
+
+        ax_filtered.set_title(
+            f'{loop_serials[i]} - Filtered Lightness map',
+            fontsize=11,
+            color=plot_colors[i],
+        )
+
+        ax_filtered.set_anchor('N')
+        ax_filtered.axis('off')
+
+    # --------------------------------------------------------
+    # Overall figure title
+    # --------------------------------------------------------
+
     fig.suptitle(
         f'LCM coating QC - {module_serial}\n'
-        f'Module raw L={mod["raw_mean_L"]:.2f}, '
-        f'filtered L={label}, '
-        f'retained={mod["retained_percent"]:.1f}%\n'
-        'No LY calibration; threshold is exploratory'
+        f'Lightness threshold: {threshold:g} | '
+        'No LY calibration; threshold is exploratory',
+        fontsize=15,
+        fontweight='bold',
     )
-    fig.savefig(output,dpi=160); plt.close(fig)
 
+    # --------------------------------------------------------
+    # Save report
+    # --------------------------------------------------------
+
+    fig.savefig(
+        output,
+        dpi=200,
+        facecolor='white',
+        bbox_inches='tight',
+    )
+
+    plt.close(fig)
 
 def main():
 
