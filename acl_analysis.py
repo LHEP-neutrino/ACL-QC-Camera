@@ -35,6 +35,7 @@ from tools.measurement_tracking import (
     create_measurement_metadata,
     create_measurement_directory,
     save_measurement_metadata,
+    create_exploratory_directory,
 )
 
 # ============================================================
@@ -322,6 +323,9 @@ def create_report(
             f"ACL coating QC - {result['image']}"
         )
 
+    if result.get("measurement_mode") == "exploratory":
+        report_title += "\nExploratory measurement"
+
     fig.suptitle(
         report_title,
         fontsize=16,
@@ -409,6 +413,11 @@ def main():
         action="store_true",
         help="Display a 10 x 16 pixelated Lightness map.",
     )
+    parser.add_argument(
+        "--exploratory",
+        action="store_true",
+        help="Analyse images without registering sample serial numbers.",
+    )
 
     args = parser.parse_args()
 
@@ -456,9 +465,14 @@ def main():
 
     metadata = None
 
-    if input_path.is_file():
+    if args.exploratory:
 
-        # Manual identification for single-image measurements
+        output_dir = create_exploratory_directory("ACL")
+
+        print("Exploratory mode: no sample registration.")
+
+    elif input_path.is_file():
+
         sample_details = ask_sample_details(
             input_path,
             "ACL",
@@ -489,12 +503,11 @@ def main():
         output_dir = RESULTS_DIR / timestamp
         output_dir.mkdir(parents=True, exist_ok=True)
 
-    all_results = []
-    failures = []
-
     print(f"Found {len(images)} image(s).")
 
     # Process each image
+    all_results = []
+    failures = []
     for image_path in images:
 
         try:
@@ -508,6 +521,9 @@ def main():
             # Attach measurement metadata to the numerical results
             if metadata is not None:
                 result = {**metadata, **result}
+
+            if args.exploratory:
+                result["measurement_mode"] = "exploratory"
 
             print_results(result)
 

@@ -21,6 +21,7 @@ from tools.measurement_tracking import (
     create_measurement_metadata,
     create_measurement_directory,
     save_measurement_metadata,
+    create_exploratory_directory,
 )
 
 COLORS = ('lime', 'gold', 'cyan')
@@ -492,8 +493,20 @@ def save_report(
 def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
+
     parser.add_argument('image', nargs='?')
-    parser.add_argument('--threshold', type=float, default=5.)
+
+    parser.add_argument(
+        '--threshold',
+        type=float,
+        default=5.,
+    )
+
+    parser.add_argument(
+        '--exploratory',
+        action='store_true',
+        help='Analyse an image without registering sample serial numbers.',
+    )
 
     args = parser.parse_args()
 
@@ -514,24 +527,40 @@ def main():
     rgb = load_image(path)
 
     # --------------------------------------------------------
-    # Manual sample identification
+    # Sample identification
     # --------------------------------------------------------
 
-    sample_details = ask_sample_details(path, "LCM")
+    if args.exploratory:
 
-    if sample_details is None:
-        print('Measurement cancelled.')
-        return
+        print("Exploratory mode: no sample registration.")
 
-    module_serial = sample_details["serial_number"]
+        module_serial = "Exploratory measurement"
 
-    loop_mapping = sample_details["loop_serial_numbers"]
+        loop_serials = [
+            "Loop 1",
+            "Loop 2",
+            "Loop 3",
+        ]
 
-    loop_serials = [
-        loop_mapping["loop_1"],
-        loop_mapping["loop_2"],
-        loop_mapping["loop_3"],
-    ]
+        loop_mapping = None
+
+    else:
+
+        sample_details = ask_sample_details(path, "LCM")
+
+        if sample_details is None:
+            print('Measurement cancelled.')
+            return
+
+        module_serial = sample_details["serial_number"]
+
+        loop_mapping = sample_details["loop_serial_numbers"]
+
+        loop_serials = [
+            loop_mapping["loop_1"],
+            loop_mapping["loop_2"],
+            loop_mapping["loop_3"],
+        ]
 
     # --------------------------------------------------------
     # Interactive region selection
@@ -568,38 +597,58 @@ def main():
     # Measurement metadata and output directory
     # --------------------------------------------------------
 
-    metadata = create_measurement_metadata(
-        image_path=path,
-        detector_type="LCM",
-        serial_number=module_serial,
-        notes=sample_details["notes"],
-        loop_serial_numbers=loop_mapping,
-    )
+    metadata = None
 
-    output = create_measurement_directory(metadata)
+    if args.exploratory:
 
-    save_measurement_metadata(metadata, output)
+        output = create_exploratory_directory("LCM")
+
+    else:
+
+        metadata = create_measurement_metadata(
+            image_path=path,
+            detector_type="LCM",
+            serial_number=module_serial,
+            notes=sample_details["notes"],
+            loop_serial_numbers=loop_mapping,
+        )
+
+        output = create_measurement_directory(metadata)
+
+        save_measurement_metadata(metadata, output)
 
     # --------------------------------------------------------
-    # Associate results with individual serial numbers
+    # Associate results with measurement information
     # --------------------------------------------------------
 
     for i, row in enumerate(rows):
 
-        row.update({
-            "detector_type": "LCM",
-            "module_serial_number": module_serial,
-            "serial_number": (
-                loop_serials[i]
-                if i < 3
-                else module_serial
-            ),
-            "measurement_id": metadata["measurement_id"],
-            "analysis_timestamp": metadata["analysis_timestamp"],
-            "image": path.name,
-            "image_path": str(path),
-            "notes": metadata["notes"],
-        })
+        if args.exploratory:
+
+            row.update({
+                "detector_type": "LCM",
+                "measurement_mode": "exploratory",
+                "measurement_id": output.name,
+                "image": path.name,
+                "image_path": str(path),
+            })
+
+        else:
+
+            row.update({
+                "detector_type": "LCM",
+                "module_serial_number": module_serial,
+                "serial_number": (
+                    loop_serials[i]
+                    if i < 3
+                    else module_serial
+                ),
+                "measurement_id": metadata["measurement_id"],
+                "analysis_timestamp": metadata["analysis_timestamp"],
+                "image": path.name,
+                "image_path": str(path),
+                "notes": metadata["notes"],
+            })
 
     # --------------------------------------------------------
     # Save numerical results
@@ -618,11 +667,20 @@ def main():
         "image": str(path),
         "image_width": rgb.shape[1],
         "image_height": rgb.shape[0],
-        "module_serial_number": module_serial,
-        "loop_serial_numbers": loop_mapping,
         "regions": regions,
         "threshold_L": threshold,
     }
+
+    if args.exploratory:
+
+        configuration["measurement_mode"] = "exploratory"
+
+    else:
+
+        configuration.update({
+            "module_serial_number": module_serial,
+            "loop_serial_numbers": loop_mapping,
+        })
 
     (output / "lcm_config.json").write_text(
         json.dumps(configuration, indent=4),
@@ -659,10 +717,12 @@ def main():
             else "N/A"
         )
 
+        name = row.get("serial_number", row["region"])
+
         print(
-            f'{row["serial_number"]}: '
-            f'raw L={row["raw_mean_L"]:.2f}, '
-            f'filtered L={label}, '
+            f'{name}: '
+            f'raw mean L={row["raw_mean_L"]:.2f}, '
+            f'filtered mean L={label}, '
             f'retained={row["retained_percent"]:.1f}%'
         )
 

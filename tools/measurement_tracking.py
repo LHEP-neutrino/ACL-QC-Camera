@@ -179,3 +179,36 @@ def save_measurement_metadata(metadata, output_dir):
     with metadata_path.open("x", encoding="utf-8") as file:
         json.dump(metadata, file, indent=4, ensure_ascii=False)
     return metadata_path
+
+# ------------------------------------------------------------
+# Exploratory measurement directory
+# ------------------------------------------------------------
+
+def create_exploratory_directory(
+    detector_type,
+    results_dir=RESULTS_DIR,
+):
+    """Create a separate directory for exploratory analyses."""
+
+    detector_type = detector_type.upper()
+
+    if detector_type not in ("ACL", "LCM"):
+        raise ValueError("Detector type must be ACL or LCM.")
+
+    timestamp = datetime.now().strftime(
+        "%Y-%m-%d_%H-%M-%S_%f"
+    )
+
+    output_dir = (
+        Path(results_dir)
+        / "exploratory"
+        / detector_type
+        / timestamp
+    )
+
+    output_dir.mkdir(
+        parents=True,
+        exist_ok=False,
+    )
+
+    return output_dir
