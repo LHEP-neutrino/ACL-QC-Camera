@@ -14,5 +14,5 @@ __pycache__/
 # Generated analysis results
 results/
 
-# Local camera setup configuration
-camera_config.local.json
+# Local experimental settings
+settings/*.local.json
