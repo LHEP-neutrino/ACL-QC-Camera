@@ -1,0 +1,14 @@
+{
+    "description": "Result from 4 LED strips ON regression from section 11 of tpb_lightness_analysis.ipynb",
+    "version": "1.0",
+    "slope": 2772000,
+    "intercept": -57570000,
+    "residual_std": 17900000,
+    "lightness_min": 27.34,
+    "lightness_max": 61.37,
+    "pearson_r": 0.889,
+    "spearman_rho": 0.880,
+    "n_tiles": 27,
+    "lightness_relative_error": 0.0047,
+    "status": "provisional"
+}

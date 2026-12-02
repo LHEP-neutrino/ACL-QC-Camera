@@ -15,4 +15,4 @@ __pycache__/
 results/
 
 # Local camera setup configuration
-config.local.json
+camera_config.local.json
