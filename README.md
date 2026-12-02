@@ -6,15 +6,13 @@ Tools for evaluating TPB coating quality and uniformity on ArCLights (ACLs) and 
 
 ## Installation
 
-Python 3.11 is recommended. Install the dependencies, preferably in a virtual environment:
+Install the dependencies (in a virtual environment):
 
 ```bash
 python -m pip install -r requirements.txt
 ```
 
 Tkinter is also required for the graphical interfaces.
-
-Run all commands from the repository root.
 
 ## Camera setup
 
@@ -48,7 +46,7 @@ python acl_analysis.py
 
 Select a photograph and enter the sample serial number (ACL or DSG).
 
-The script calculates HSL Lightness statistics, estimates the LY using the provisional calibration and generates a QC report.
+The script calculates HSL Lightness statistics, estimates the LY using the calibration (from the notebook) and generates a QC report.
 
 ## LCM analysis
 
@@ -169,10 +167,8 @@ Local camera configurations and generated results are excluded from Git.
 
 ## Current limitations
 
-- The ACL LY calibration is provisional and has not been validated for the updated camera setup or unlaminated foils.
+- The ACL LY calibration is provisional and has not been validated for the updated camera setup and more TPB coated foils that are not laminated onto a WLS.
 - No LCM LY calibration is currently available.
-- LCM thresholding suppresses dark pixels but does not necessarily distinguish fibre fluorescence from TPB residue on the backing material.
+- LCM thresholding suppresses dark pixels but does not necessarily distinguish fibre fluorescence from TPB residue on the backing plate.
 - No automatic coating acceptance criteria have been established.
 - Serial number entry and photograph selection are performed manually.
-
-Feedback on the analysis, usability and measurement workflow is welcome.
