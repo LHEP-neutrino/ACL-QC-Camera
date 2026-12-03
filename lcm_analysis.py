@@ -189,11 +189,8 @@ def save_report(
         height_ratios=[4.0, 0.3, 1.6, 1.3, 1.3],
     )
 
-    # Bright colours for overlays on dark photographs
-    overlay_colors = ('lime', 'gold', 'cyan')
-
-    # Corresponding darker colours for plots on white backgrounds
-    plot_colors = ('forestgreen', 'darkgoldenrod', 'darkcyan')
+    overlay_colors = ('deepskyblue', 'orange', 'lime')
+    plot_colors = ('tab:blue', 'tab:orange', 'tab:green')
 
     # --------------------------------------------------------
     # Panel 1: Original photograph with selected regions
@@ -250,7 +247,7 @@ def save_report(
     im = ax_lightness.imshow(
         lightness(rgb),
         extent=(0, width, height, 0),
-        cmap='inferno',
+        cmap='jet',
         vmin=0,
         vmax=100,
         interpolation='nearest',
@@ -263,6 +260,17 @@ def save_report(
 
     ax_lightness.set_anchor('N')
     ax_lightness.axis('off')
+
+    # Shared colour scale for all Lightness maps
+    ax_colorbar = fig.add_subplot(gs[1, 1])
+
+    fig.colorbar(
+        im,
+        cax=ax_colorbar,
+        orientation='horizontal',
+        label='HSL Lightness',
+        ticks=np.arange(0, 101, 20),
+    )
 
     # --------------------------------------------------------
     # Panel 3: Normalized Lightness distributions
@@ -440,7 +448,7 @@ def save_report(
 
     # Use the same colour scale as the unfiltered map.
     # Rejected pixels are displayed in black.
-    filtered_cmap = plt.get_cmap('inferno').copy()
+    filtered_cmap = plt.get_cmap('jet').copy()
     filtered_cmap.set_bad(color='black')
 
     for i, (crop, mask) in enumerate(zip(crops, masks)):
